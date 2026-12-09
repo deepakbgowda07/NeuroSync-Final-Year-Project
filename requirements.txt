@@ -1,0 +1,15 @@
+# Unified NeuroSync Patient & Doctor Dashboard dependencies
+streamlit>=1.37.0
+numpy>=1.26.4
+pandas>=2.2.2
+scipy>=1.11.0
+scikit-learn>=1.5.1
+matplotlib>=3.9.1
+plotly>=5.23.0
+reportlab>=4.2.2
+google-genai>=0.3.0
+PyYAML>=6.0.1
+
+# Optional: Live Webcam & Video Pose Rehab (requires Python 3.10)
+# Install full StrokeRehabAI_LOCAL deps via:
+#   pip install -r ai-computer-vision/StrokeRehabAI_LOCAL/requirements.txt
