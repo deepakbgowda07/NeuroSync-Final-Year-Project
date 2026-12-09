@@ -14,6 +14,7 @@ import io
 import json
 import math
 import os
+import pickle
 import subprocess
 import sys
 from datetime import datetime, timedelta
@@ -166,6 +167,147 @@ def train_personal_eeg_model(recordings: List[Tuple[Any, str]]) -> Tuple[pd.Data
     calibration_df = build_calibration_dataset(recordings)
     model = train_personalized_model(calibration_df)
     return calibration_df, model
+
+
+def get_models_dir(db_path: str = DEFAULT_UNIFIED_DB_PATH) -> Path:
+    """Return directory for persisted per-patient EEG models alongside the DB."""
+    models_dir = Path(db_path).resolve().parent / "models"
+    models_dir.mkdir(parents=True, exist_ok=True)
+    return models_dir
+
+
+def calibrate_patient_eeg_model(
+    *,
+    patient_id: int,
+    recordings: List[Tuple[Any, str]],
+    source_filenames: Optional[Dict[str, str]] = None,
+    calibrated_by: str = "Doctor",
+    db_path: str = DEFAULT_UNIFIED_DB_PATH,
+) -> Dict[str, Any]:
+    """
+    Calibrate a patient's personal EEG baseline (normal) and 4-state classifier
+    (normal, happy, sad, angry), persist the trained model to disk, and record
+    calibration metadata in `patient_calibrations`.
+    """
+    for src, _ in recordings:
+        if hasattr(src, "seek"):
+            src.seek(0)
+
+    calibration_df, model = train_personal_eeg_model(recordings)
+
+    models_dir = get_models_dir(db_path)
+    model_file = models_dir / f"patient_{patient_id}_eeg_model.pkl"
+    with open(model_file, "wb") as fh:
+        pickle.dump(model, fh)
+
+    label_series = calibration_df["label"].astype(str).str.lower().str.strip()
+    window_counts = {str(k): int(v) for k, v in label_series.value_counts().to_dict().items()}
+    total_windows = int(len(calibration_df))
+    normal_windows = int(window_counts.get("normal", 0))
+
+    baseline_summary: Dict[str, float] = {}
+    if getattr(model, "baseline", None) is not None and model.baseline.mean is not None:
+        for col in (
+            "delta_relative",
+            "theta_relative",
+            "alpha_relative",
+            "beta_relative",
+            "gamma_relative",
+            "spectral_entropy",
+            "theta_beta_ratio",
+            "alpha_beta_ratio",
+        ):
+            if col in model.baseline.mean:
+                baseline_summary[col] = round(float(model.baseline.mean[col]), 4)
+
+    now_iso = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    filenames_clean = source_filenames or {}
+    with get_unified_conn(db_path) as conn:
+        conn.execute(
+            """INSERT INTO patient_calibrations (
+                patient_id, calibrated_at, calibrated_by, model_path,
+                total_windows, normal_windows, window_counts_json,
+                source_filenames_json, baseline_summary_json
+            ) VALUES (?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(patient_id) DO UPDATE SET
+                calibrated_at = excluded.calibrated_at,
+                calibrated_by = excluded.calibrated_by,
+                model_path = excluded.model_path,
+                total_windows = excluded.total_windows,
+                normal_windows = excluded.normal_windows,
+                window_counts_json = excluded.window_counts_json,
+                source_filenames_json = excluded.source_filenames_json,
+                baseline_summary_json = excluded.baseline_summary_json""",
+            (
+                patient_id,
+                now_iso,
+                calibrated_by,
+                str(model_file),
+                total_windows,
+                normal_windows,
+                json.dumps(window_counts),
+                json.dumps(filenames_clean),
+                json.dumps(baseline_summary),
+            ),
+        )
+
+    return {
+        "patient_id": patient_id,
+        "calibrated_at": now_iso,
+        "calibrated_by": calibrated_by,
+        "model_path": str(model_file),
+        "total_windows": total_windows,
+        "normal_windows": normal_windows,
+        "window_counts": window_counts,
+        "source_filenames": filenames_clean,
+        "baseline_summary": baseline_summary,
+        "calibration_df": calibration_df,
+        "model": model,
+    }
+
+
+def get_patient_calibration_info(
+    patient_id: int,
+    db_path: str = DEFAULT_UNIFIED_DB_PATH,
+) -> Optional[Dict[str, Any]]:
+    """Return stored calibration metadata for a patient, or None if uncalibrated."""
+    with get_unified_conn(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM patient_calibrations WHERE patient_id = ?",
+            (patient_id,),
+        ).fetchone()
+    if not row:
+        return None
+    d = dict(row)
+    model_exists = Path(d["model_path"]).exists()
+    return {
+        "patient_id": int(d["patient_id"]),
+        "calibrated_at": d["calibrated_at"],
+        "calibrated_by": d["calibrated_by"],
+        "model_path": d["model_path"],
+        "model_exists": model_exists,
+        "total_windows": int(d["total_windows"]),
+        "normal_windows": int(d["normal_windows"]),
+        "window_counts": safe_json_loads(d.get("window_counts_json"), {}),
+        "source_filenames": safe_json_loads(d.get("source_filenames_json"), {}),
+        "baseline_summary": safe_json_loads(d.get("baseline_summary_json"), {}),
+    }
+
+
+def load_patient_eeg_model(
+    patient_id: int,
+    db_path: str = DEFAULT_UNIFIED_DB_PATH,
+) -> Optional[Any]:
+    """Load the persisted `NeuroSyncPersonalModel` for a patient if calibrated."""
+    info = get_patient_calibration_info(patient_id, db_path)
+    if not info or not info["model_exists"]:
+        return None
+    _ensure_neurotech_on_path()
+    try:
+        with open(info["model_path"], "rb") as fh:
+            return pickle.load(fh)
+    except Exception:
+        return None
 
 
 def analyze_eeg_for_patient(
@@ -778,7 +920,7 @@ def seed_demo_data_if_empty(db_path: str = DEFAULT_UNIFIED_DB_PATH, force: bool 
         if count > 0 and not force:
             return
         if force:
-            for tbl in ("appointments", "doctor_notes_messages", "daily_plan_items", "bbsi_records", "rehab_sessions", "eeg_sessions", "unified_patients"):
+            for tbl in ("patient_calibrations", "appointments", "doctor_notes_messages", "daily_plan_items", "bbsi_records", "rehab_sessions", "eeg_sessions", "unified_patients"):
                 conn.execute(f"DELETE FROM {tbl}")
 
     # Load real sample EEG waveform if bundled CSV exists

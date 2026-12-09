@@ -24,16 +24,14 @@ from frontend.charts import (
     render_key_indicators_bars,
     render_pose_preview_card,
 )
+from frontend.eeg_components import render_patient_eeg_calibration_and_analysis
 from frontend.styles import status_badge_html, svg_ring_html
 from shared.neurosync_bridge import (
-    analyze_eeg_for_patient,
     analyze_uploaded_rehab_video,
     generate_ai_reports,
-    get_sample_calibration_paths,
     get_system_capabilities,
     launch_live_rehab_session,
     record_rehab_session,
-    train_personal_eeg_model,
 )
 from shared.unified_db import safe_json_loads
 
@@ -264,88 +262,13 @@ def render_patient_neuro(backend: NeuroSyncBackend, patient_id: int) -> None:
     st.markdown("## 🧠 Neuro Monitoring & Personal Calibration")
     snap = backend.get_patient_snapshot(patient_id)
     eeg = snap["latest_eeg"] or {}
-    caps = get_system_capabilities()
 
-    # Personal Calibration Wizard (PDF Section 12: Step 1/4 Normal -> Happy -> Sad -> Angry -> Baseline Ready)
-    with st.expander("🎯 Personal EEG Calibration Wizard (Normal → Happy → Sad → Angry)", expanded=st.session_state.get("personal_model") is None):
-        if st.session_state.get("personal_model") is not None:
-            st.success("Personal EEG baseline & classifier are calibrated and ready for analysis!")
-        else:
-            st.info("Step-by-step flow: **Step 1/4 Normal → Step 2/4 Happy → Step 3/4 Sad → Step 4/4 Angry → Baseline Ready**.")
-
-        if not caps["eeg_available"]:
-            st.warning(f"EEG signal libraries (`scipy`, `scikit-learn`, `pandas`) are not active in this Python runtime: {caps['eeg_error']}")
-        else:
-            sample_paths = get_sample_calibration_paths()
-            c_left, c_right = st.columns([1.4, 1.0])
-            with c_left:
-                f_norm = st.file_uploader("Step 1/4 — NORMAL baseline EEG CSV", type=["csv"], key="cal_norm")
-                f_hap = st.file_uploader("Step 2/4 — HAPPY EEG CSV", type=["csv"], key="cal_hap")
-                f_sad = st.file_uploader("Step 3/4 — SAD EEG CSV", type=["csv"], key="cal_sad")
-                f_ang = st.file_uploader("Step 4/4 — ANGRY EEG CSV", type=["csv"], key="cal_ang")
-                self_confirm = st.checkbox("I confirm these recordings represent each calibration state accurately.", value=True)
-                if st.button("Build Personal Baseline & Train Model", type="primary", width='stretch'):
-                    if not (f_norm and f_hap and f_sad and f_ang):
-                        st.error("Please upload all 4 calibration CSV files, or click the sample button on the right.")
-                    elif not self_confirm:
-                        st.warning("Please confirm the calibration state self-check.")
-                    else:
-                        with st.spinner("Extracting 26 EEG features & training RBF SVM + Isolation Forest..."):
-                            recs = [
-                                (io.BytesIO(f_hap.getvalue()), "happy"),
-                                (io.BytesIO(f_norm.getvalue()), "normal"),
-                                (io.BytesIO(f_sad.getvalue()), "sad"),
-                                (io.BytesIO(f_ang.getvalue()), "angry"),
-                            ]
-                            cal_df, model = train_personal_eeg_model(recs)
-                            st.session_state["personal_model"] = model
-                            st.session_state["calibration_df"] = cal_df
-                        st.success("Baseline Ready! Personal EEG model calibrated.")
-                        st.rerun()
-
-            with c_right:
-                st.markdown("**Quick Test With Bundled Sample EEG Data**")
-                st.caption("Uses the 4 recordings included in `neurotechnology/data/` (`normal.csv`, `happy(1).csv`, `sad(1).csv`, `angry(1).csv`).")
-                if len(sample_paths) == 4:
-                    if st.button("⚡ Calibrate Using Bundled Sample Data", width='stretch'):
-                        with st.spinner("Calibrating personal model from bundled samples..."):
-                            recs = [(str(sample_paths[s]), s) for s in ("happy", "normal", "sad", "angry")]
-                            cal_df, model = train_personal_eeg_model(recs)
-                            st.session_state["personal_model"] = model
-                            st.session_state["calibration_df"] = cal_df
-                        st.success("Baseline Ready! Trained on bundled sample EEG recordings.")
-                        st.rerun()
-                else:
-                    st.info("Sample CSVs not found in `neurotechnology/data/`.")
-
-    # Analyze New EEG Recording
-    st.markdown('<div class="ns-card"><div class="ns-card-header"><span>📡 Analyze New EEG Recording</span></div>', unsafe_allow_html=True)
-    ac1, ac2 = st.columns([2, 1])
-    with ac1:
-        test_csv = st.file_uploader("Upload an unlabeled EEG CSV (`time,ch1..ch8`)", type=["csv"], key="pat_test_eeg")
-    with ac2:
-        sample_paths = get_sample_calibration_paths()
-        sample_choice = st.selectbox("Or test with bundled sample", ["None"] + [f"{k} ({v.name})" for k, v in sample_paths.items()])
-        if st.button("Run EEG Analysis & Update BBSI", type="primary", width='stretch'):
-            if st.session_state.get("personal_model") is None:
-                st.error("Complete Personal EEG Calibration above first!")
-            elif test_csv is None and sample_choice == "None":
-                st.error("Upload an EEG CSV or choose a bundled sample.")
-            else:
-                with st.spinner("Running NeuroSync EEG preprocessing, SVM & Isolation Forest..."):
-                    src = io.BytesIO(test_csv.getvalue()) if test_csv is not None else str(sample_paths[sample_choice.split(" ")[0]])
-                    fname = test_csv.name if test_csv is not None else sample_choice
-                    out = analyze_eeg_for_patient(
-                        file_source=src,
-                        personal_model=st.session_state["personal_model"],
-                        patient_id=patient_id,
-                        source_filename=fname,
-                        db_path=backend.db_path,
-                    )
-                    st.session_state["latest_eeg_df"] = out["result_df"]
-                st.success(f"Analysis saved! Updated BBSI: {out['bbsi'].bbsi_score:.1f}/100")
-                st.rerun()
-    st.markdown("</div>", unsafe_allow_html=True)
+    render_patient_eeg_calibration_and_analysis(
+        backend,
+        patient_id,
+        actor_label=f"Patient ({snap['patient']['full_name']})",
+        key_prefix="pat",
+    )
 
     # Tabs per PDF Section 3 & Section 14 (Overview | EEG Waves | Frequency Bands | Advanced)
     tab_ov, tab_wav, tab_bands, tab_adv = st.tabs(["Overview", "EEG Waves", "Frequency Bands", "Advanced"])

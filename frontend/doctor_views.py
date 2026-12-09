@@ -7,6 +7,8 @@ answering "Why is the patient doing this way, and how has it changed?"
 
 from __future__ import annotations
 
+import io
+
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -20,10 +22,17 @@ from frontend.charts import (
     render_key_indicators_bars,
     render_pose_preview_card,
 )
+from frontend.eeg_components import (
+    render_4state_csv_uploaders,
+    render_patient_eeg_calibration_and_analysis,
+    set_cached_patient_model,
+)
 from frontend.styles import status_badge_html, svg_ring_html
 from shared.neurosync_bridge import (
     compute_patient_alerts,
     generate_ai_reports,
+    get_sample_calibration_paths,
+    get_system_capabilities,
     launch_live_rehab_session,
     seed_demo_data_if_empty,
 )
@@ -66,6 +75,7 @@ def render_doctor_overview(backend: NeuroSyncBackend) -> None:
                 "Code": p["patient_code"],
                 "Patient": p["full_name"],
                 "Condition": p["condition_title"],
+                "Baseline": "✅ Ready" if p.get("is_calibrated") else "⏳ Pending",
                 "Status": f"{_status_dot(p['status_tier'])} {p['status_tier']}",
                 "BBSI": round(p["latest_bbsi"], 1),
                 "EEG Stability": round(p["latest_stability"], 1),
@@ -107,6 +117,15 @@ def render_doctor_overview(backend: NeuroSyncBackend) -> None:
 
 
 def render_doctor_patients(backend: NeuroSyncBackend) -> None:
+    if st.session_state.pop("close_add_patient_pending", False):
+        st.session_state["show_add_patient"] = False
+    if "show_add_patient" not in st.session_state:
+        st.session_state["show_add_patient"] = False
+
+    flash_msg = st.session_state.pop("doctor_flash_success", None)
+    if flash_msg:
+        st.success(flash_msg)
+
     # Top bar matching Mockup 2 ("Patients" + "+ Add New Patient")
     h1, h2 = st.columns([3, 1])
     with h1:
@@ -116,36 +135,98 @@ def render_doctor_patients(backend: NeuroSyncBackend) -> None:
             unsafe_allow_html=True,
         )
     with h2:
-        show_add = st.toggle("➕ Add New Patient", value=False)
+        show_add = st.toggle("➕ Add New Patient", key="show_add_patient")
 
     if show_add:
-        with st.form("doctor_add_patient_form"):
-            st.markdown("#### Register New Patient")
-            fc1, fc2, fc3 = st.columns(3)
-            new_name = fc1.text_input("Full Name")
-            new_age = fc2.number_input("Age", 1, 110, 48)
-            new_gender = fc3.selectbox("Gender", ["Male", "Female", "Other"])
-            fc4, fc5, fc6 = st.columns(3)
-            new_cond = fc4.text_input("Condition", "Stroke Rehabilitation")
-            new_side = fc5.selectbox("Affected Side", ["Left", "Right", "Bilateral"])
-            new_doc = fc6.text_input("Assigned Doctor", "Dr. Priya Sharma")
-            new_notes = st.text_area("Clinical Notes")
-            if st.form_submit_button("Register Patient", type="primary"):
-                if not new_name.strip():
-                    st.error("Patient name is required.")
+        caps = get_system_capabilities()
+        sample_paths = get_sample_calibration_paths()
+        st.markdown('<div class="ns-card">', unsafe_allow_html=True)
+        st.markdown("#### Register New Patient & Set Personal 4-State EEG Baseline")
+        st.caption(
+            "Step 1 collects clinical details. Step 2 uploads the patient's 4 initial EEG CSV datasets "
+            "(**Normal** baseline, **Happy**, **Sad**, **Angry**) to calibrate their personalized model at registration."
+        )
+        fc1, fc2, fc3 = st.columns(3)
+        new_name = fc1.text_input("Full Name", key="reg_full_name")
+        new_age = fc2.number_input("Age", 1, 110, 48, key="reg_age")
+        new_gender = fc3.selectbox("Gender", ["Male", "Female", "Other"], key="reg_gender")
+        fc4, fc5, fc6 = st.columns(3)
+        new_cond = fc4.text_input("Condition", "Stroke Rehabilitation", key="reg_cond")
+        new_side = fc5.selectbox("Affected Side", ["Left", "Right", "Bilateral"], key="reg_side")
+        new_doc = fc6.text_input("Assigned Doctor", "Dr. Priya Sharma", key="reg_doc")
+        new_notes = st.text_area("Clinical Notes", key="reg_notes")
+
+        st.markdown("##### Initial 4-State EEG Calibration Datasets (Normal, Happy, Sad, Angry)")
+        use_sample_reg = False
+        if caps["eeg_available"]:
+            if len(sample_paths) == 4:
+                use_sample_reg = st.checkbox(
+                    "⚡ Use bundled sample 4-state EEG datasets (`normal`, `happy`, `sad`, `angry`) instead of uploading files",
+                    value=False,
+                    key="reg_use_sample",
+                )
+            reg_files = {} if use_sample_reg else render_4state_csv_uploaders("reg_patient")
+        else:
+            st.warning(f"EEG calibration libraries unavailable in current runtime: {caps['eeg_error']}")
+            reg_files = {}
+
+        all_4_uploaded = all(reg_files.get(s) is not None for s in ("normal", "happy", "sad", "angry"))
+        any_uploaded = any(reg_files.get(s) is not None for s in ("normal", "happy", "sad", "angry"))
+        btn_label = (
+            "Register Patient & Calibrate 4-State Baseline"
+            if (use_sample_reg or all_4_uploaded)
+            else "Register Patient (Calibrate Later in EEG Analysis)"
+        )
+        if st.button(btn_label, type="primary", key="btn_reg_patient_submit"):
+            if not new_name.strip():
+                st.error("Patient name is required.")
+            elif any_uploaded and not all_4_uploaded:
+                missing = [s.upper() for s in ("normal", "happy", "sad", "angry") if reg_files.get(s) is None]
+                st.error(f"Please upload all 4 EEG calibration CSVs (Normal, Happy, Sad, Angry). Missing: {', '.join(missing)}")
+            else:
+                pid = backend.add_patient(
+                    full_name=new_name.strip(),
+                    age=int(new_age),
+                    gender=new_gender,
+                    condition_title=new_cond,
+                    affected_side=new_side,
+                    assigned_doctor=new_doc,
+                    notes=new_notes,
+                )
+                if use_sample_reg or all_4_uploaded:
+                    try:
+                        with st.spinner("Calibrating personal NORMAL baseline & 4-state SVM + Isolation Forest model..."):
+                            if use_sample_reg:
+                                recs = [(str(sample_paths[s]), s) for s in ("happy", "normal", "sad", "angry")]
+                                fnames = {s: sample_paths[s].name for s in ("happy", "normal", "sad", "angry")}
+                            else:
+                                recs = [(io.BytesIO(reg_files[s].getvalue()), s) for s in ("happy", "normal", "sad", "angry")]
+                                fnames = {s: reg_files[s].name for s in ("happy", "normal", "sad", "angry")}
+                            cal_res = backend.calibrate_patient_eeg(
+                                patient_id=pid,
+                                recordings=recs,
+                                source_filenames=fnames,
+                                calibrated_by=f"Doctor ({new_doc.strip() or 'Clinician'})",
+                            )
+                            set_cached_patient_model(pid, cal_res["model"])
+                        st.session_state["selected_patient_id"] = pid
+                        st.session_state["close_add_patient_pending"] = True
+                        st.session_state["doctor_flash_success"] = (
+                            f"Registered {new_name.strip()} and calibrated personal 4-state EEG baseline! "
+                            "You can now upload a new CSV in the EEG Analysis tab for analysis."
+                        )
+                        st.rerun()
+                    except Exception as exc:
+                        backend.delete_patient(pid)
+                        st.error(f"Registration halted because 4-state calibration failed: {exc}")
                 else:
-                    pid = backend.add_patient(
-                        full_name=new_name.strip(),
-                        age=int(new_age),
-                        gender=new_gender,
-                        condition_title=new_cond,
-                        affected_side=new_side,
-                        assigned_doctor=new_doc,
-                        notes=new_notes,
-                    )
                     st.session_state["selected_patient_id"] = pid
-                    st.success(f"Registered {new_name}!")
+                    st.session_state["close_add_patient_pending"] = True
+                    st.session_state["doctor_flash_success"] = (
+                        f"Registered {new_name.strip()}! Open their EEG Analysis tab to upload the 4 calibration CSVs."
+                    )
                     st.rerun()
+        st.markdown("</div>", unsafe_allow_html=True)
 
     all_patients = backend.list_patients()
 
@@ -180,6 +261,7 @@ def render_doctor_patients(backend: NeuroSyncBackend) -> None:
         for p in filtered:
             is_sel = p["patient_id"] == current_pid
             border = "border:2px solid #2563EB;background:#EFF6FF;" if is_sel else "border:1px solid #E2E8F0;background:#FFFFFF;"
+            cal_pill = "🧠 Baseline Ready" if p.get("is_calibrated") else "⏳ Calibration Pending"
             st.markdown(
                 f'<div style="{border}border-radius:12px;padding:9px 11px;margin-bottom:6px;">'
                 f'  <div style="display:flex;justify-content:space-between;align-items:center;">'
@@ -187,7 +269,10 @@ def render_doctor_patients(backend: NeuroSyncBackend) -> None:
                 f'    <span style="font-size:0.8rem;font-weight:700;color:#1E3A8A;">BBSI {p["latest_bbsi"]:.0f}</span>'
                 f'  </div>'
                 f'  <div style="font-size:0.76rem;color:#64748B;">{p["age"]} yrs · {p["condition_title"]}</div>'
-                f'  <div style="font-size:0.76rem;margin-top:2px;">{_status_dot(p["status_tier"])} {p["status_tier"]}</div>'
+                f'  <div style="display:flex;justify-content:space-between;font-size:0.76rem;margin-top:2px;">'
+                f'    <span>{_status_dot(p["status_tier"])} {p["status_tier"]}</span>'
+                f'    <span style="color:#475569;">{cal_pill}</span>'
+                f'  </div>'
                 f'</div>',
                 unsafe_allow_html=True,
             )
@@ -370,7 +455,13 @@ def render_doctor_patients(backend: NeuroSyncBackend) -> None:
                 st.markdown("</div>", unsafe_allow_html=True)
 
         with t_eeg:
-            st.markdown("#### Technical EEG Analysis")
+            st.markdown("#### EEG Calibration, CSV Upload & Technical Analysis")
+            render_patient_eeg_calibration_and_analysis(
+                backend,
+                current_pid,
+                actor_label=f"Doctor ({p['assigned_doctor']})",
+                key_prefix="doc_tab",
+            )
             wf = safe_json_loads(eeg.get("waveform_json"), {})
             st.plotly_chart(plot_eeg_8ch_waveform(wf, height=280), width='stretch')
             ec1, ec2 = st.columns(2)
@@ -475,12 +566,19 @@ def render_doctor_alerts(backend: NeuroSyncBackend) -> None:
 
 
 def render_doctor_neuro_analysis(backend: NeuroSyncBackend) -> None:
-    st.markdown("## 🧠 Doctor EEG Technical Analysis")
+    st.markdown("## 🧠 Doctor EEG Calibration & Technical Analysis")
     all_patients = backend.list_patients()
     pid = st.session_state.get("selected_patient_id", all_patients[0]["patient_id"])
     sel = st.selectbox("Select Patient", [p["patient_id"] for p in all_patients], index=next((i for i, p in enumerate(all_patients) if p["patient_id"] == pid), 0), format_func=lambda i: next(f"{p['patient_code']} — {p['full_name']}" for p in all_patients if p["patient_id"] == i))
     st.session_state["selected_patient_id"] = sel
     snap = backend.get_patient_snapshot(sel)
+    patient = snap["patient"]
+    render_patient_eeg_calibration_and_analysis(
+        backend,
+        sel,
+        actor_label=f"Doctor ({patient['assigned_doctor']})",
+        key_prefix="doc_nav",
+    )
     eeg = snap["latest_eeg"] or {}
     wf = safe_json_loads(eeg.get("waveform_json"), {})
     st.plotly_chart(plot_eeg_8ch_waveform(wf, height=300), width='stretch')

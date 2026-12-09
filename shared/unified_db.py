@@ -152,6 +152,20 @@ CREATE TABLE IF NOT EXISTS appointments (
     status TEXT DEFAULT 'Scheduled',
     FOREIGN KEY (patient_id) REFERENCES unified_patients (patient_id)
 );
+
+CREATE TABLE IF NOT EXISTS patient_calibrations (
+    calibration_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    patient_id INTEGER UNIQUE NOT NULL,
+    calibrated_at TEXT NOT NULL,
+    calibrated_by TEXT DEFAULT 'Doctor',
+    model_path TEXT NOT NULL,
+    total_windows INTEGER DEFAULT 0,
+    normal_windows INTEGER DEFAULT 0,
+    window_counts_json TEXT DEFAULT '{}',
+    source_filenames_json TEXT DEFAULT '{}',
+    baseline_summary_json TEXT DEFAULT '{}',
+    FOREIGN KEY (patient_id) REFERENCES unified_patients (patient_id)
+);
 """
 
 

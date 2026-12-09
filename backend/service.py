@@ -15,7 +15,11 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 from shared.neurosync_bridge import (
+    analyze_eeg_for_patient,
+    calibrate_patient_eeg_model,
     compute_patient_alerts,
+    get_patient_calibration_info,
+    load_patient_eeg_model,
     seed_demo_data_if_empty,
     sync_cv_database_sessions,
 )
@@ -51,6 +55,10 @@ class NeuroSyncBackend:
                     "FROM eeg_sessions WHERE patient_id = ? ORDER BY recorded_at DESC, eeg_session_id DESC LIMIT 1",
                     (pid,),
                 ).fetchone()
+                cal_row = conn.execute(
+                    "SELECT calibrated_at, model_path FROM patient_calibrations WHERE patient_id = ?",
+                    (pid,),
+                ).fetchone()
                 p["latest_bbsi"] = float(bbsi_row["bbsi_score"]) if bbsi_row else 78.0
                 p["latest_sync_label"] = bbsi_row["sync_label"] if bbsi_row else "GOOD SYNCHRONIZATION"
                 p["latest_state"] = eeg_row["dominant_state"] if eeg_row else "normal"
@@ -58,6 +66,8 @@ class NeuroSyncBackend:
                 p["latest_stability"] = float(eeg_row["eeg_stability_score"]) if eeg_row else 85.0
                 p["latest_anomaly_status"] = eeg_row["session_anomaly_status"] if eeg_row else "STABLE"
                 p["last_session_at"] = eeg_row["recorded_at"] if eeg_row else "Today"
+                p["is_calibrated"] = bool(cal_row is not None)
+                p["calibrated_at"] = cal_row["calibrated_at"] if cal_row else None
 
                 if status_filter != "All" and p["status_tier"].lower() != status_filter.lower():
                     continue
@@ -109,6 +119,7 @@ class NeuroSyncBackend:
             ).fetchall())
 
         alerts = compute_patient_alerts(patient_id, self.db_path)
+        calibration_info = get_patient_calibration_info(patient_id, self.db_path)
 
         # Compute BBSI delta vs previous record
         bbsi_delta = 0.0
@@ -117,6 +128,7 @@ class NeuroSyncBackend:
 
         return {
             "patient": patient_d,
+            "calibration": calibration_info,
             "latest_eeg": eeg_list[0] if eeg_list else None,
             "latest_rehab": rehab_list[0] if rehab_list else None,
             "latest_bbsi": bbsi_list[0] if bbsi_list else None,
@@ -162,6 +174,46 @@ class NeuroSyncBackend:
                     (pid, title, cat, prog, done, order_i),
                 )
         return pid
+
+    def delete_patient(self, patient_id: int) -> None:
+        with get_unified_conn(self.db_path) as conn:
+            for tbl in ("patient_calibrations", "appointments", "doctor_notes_messages", "daily_plan_items", "bbsi_records", "rehab_sessions", "eeg_sessions", "unified_patients"):
+                conn.execute(f"DELETE FROM {tbl} WHERE patient_id = ?", (patient_id,))
+
+    def calibrate_patient_eeg(
+        self,
+        *,
+        patient_id: int,
+        recordings: List[tuple],
+        source_filenames: Optional[Dict[str, str]] = None,
+        calibrated_by: str = "Doctor",
+    ) -> Dict[str, Any]:
+        return calibrate_patient_eeg_model(
+            patient_id=patient_id,
+            recordings=recordings,
+            source_filenames=source_filenames,
+            calibrated_by=calibrated_by,
+            db_path=self.db_path,
+        )
+
+    def get_patient_eeg_model(self, patient_id: int) -> Optional[Any]:
+        return load_patient_eeg_model(patient_id, self.db_path)
+
+    def analyze_patient_eeg_csv(
+        self,
+        *,
+        patient_id: int,
+        file_source: Any,
+        personal_model: Any,
+        source_filename: str = "uploaded_eeg.csv",
+    ) -> Dict[str, Any]:
+        return analyze_eeg_for_patient(
+            file_source=file_source,
+            personal_model=personal_model,
+            patient_id=patient_id,
+            source_filename=source_filename,
+            db_path=self.db_path,
+        )
 
     def update_patient_profile(self, patient_id: int, **fields: Any) -> None:
         allowed = {
