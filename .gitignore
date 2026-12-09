@@ -1,0 +1,25 @@
+# Virtual environments
+.venv/
+.venv*/
+venv/
+env/
+
+# Python caches & package metadata
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+
+# Generated outputs, logs, and local databases
+outputs/
+logs/
+*.db
+*.sqlite
+*.sqlite3
+neurosync_personal_calibration.csv
+neurosync_personal_brain_state_results.csv
+
+# OS & editor files
+.DS_Store
+Thumbs.db
