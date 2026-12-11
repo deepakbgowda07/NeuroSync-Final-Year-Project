@@ -77,8 +77,8 @@ def render_4state_csv_uploaders(
         for state, f in files.items()
     )
     st.markdown(
-        f'<div style="font-size:0.82rem;color:#334155;background:#F8FAFC;border:1px solid #E2E8F0;'
-        f'border-radius:8px;padding:7px 11px;margin:4px 0 8px 0;">4-State Dataset Status: {status_pills}</div>',
+        f'<div class="ns-body-sm" style="color:#334155;background:#F8FAFC;border:1px solid #E2E8F0;'
+        f'border-radius:10px;padding:8px 12px;margin:4px 0 10px 0;">4-State Dataset Status: {status_pills}</div>',
         unsafe_allow_html=True,
     )
     return files

@@ -6,11 +6,16 @@ Plotly charts and HTML progress-bar renderers for the NeuroSync dashboard.
 
 from __future__ import annotations
 
+from textwrap import dedent
 from typing import Any, Dict, List
 
 import plotly.graph_objects as go
 import streamlit as st
 
+
+from frontend.styles import FONT_STACK
+
+PLOTLY_FONT = dict(family=FONT_STACK, size=12, color="#334155")
 
 CHANNEL_COLORS = [
     "#3B82F6", "#0EA5E9", "#10B981", "#22C55E",
@@ -54,6 +59,7 @@ def plot_eeg_8ch_waveform(waveform: Dict[str, List[float]], height: int = 240) -
         showlegend=False,
         plot_bgcolor="#FFFFFF",
         paper_bgcolor="#FFFFFF",
+        font=PLOTLY_FONT,
         xaxis=dict(title="Time (s)", showgrid=True, gridcolor="#F1F5F9", zeroline=False),
         yaxis=dict(
             tickmode="array",
@@ -157,7 +163,8 @@ def plot_recovery_progress(
         margin=dict(l=35, r=12, t=28, b=28),
         plot_bgcolor="#FFFFFF",
         paper_bgcolor="#FFFFFF",
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="center", x=0.5, font=dict(size=11)),
+        font=PLOTLY_FONT,
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="center", x=0.5, font=dict(size=12)),
         yaxis=dict(range=[0, 105], showgrid=True, gridcolor="#F1F5F9"),
         xaxis=dict(showgrid=False),
     )
@@ -190,6 +197,7 @@ def plot_deviation_timeline(window_records: List[Dict[str, Any]], height: int = 
         xaxis=dict(title="Time (s)"),
         plot_bgcolor="#FFFFFF",
         paper_bgcolor="#FFFFFF",
+        font=PLOTLY_FONT,
     )
     return fig
 
@@ -202,35 +210,37 @@ def render_pose_preview_card(rehab: Dict[str, Any]) -> None:
     posture = rehab.get("posture_status", "Good")
     badge_bg = "#16A34A" if "good" in str(posture).lower() else "#D97706"
 
-    html = f"""
-    <div style="background:linear-gradient(135deg,#334155 0%,#1E293B 100%);border-radius:12px;padding:12px 14px;color:#FFFFFF;position:relative;margin-bottom:10px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-        <div style="background:rgba(15,23,42,0.75);padding:4px 10px;border-radius:8px;">
-          <div style="font-size:0.82rem;font-weight:700;">{ex}</div>
-          <div style="font-size:0.75rem;color:#CBD5E1;">Rep {reps} / {tgt}</div>
+    html = dedent(
+        f"""
+        <div style="background:linear-gradient(135deg,#334155 0%,#1E293B 100%);border-radius:12px;padding:12px 14px;color:#FFFFFF;position:relative;margin-bottom:10px;font-family:{FONT_STACK};">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <div style="background:rgba(15,23,42,0.75);padding:5px 10px;border-radius:8px;">
+              <div style="font-size:0.85rem;font-weight:700;">{ex}</div>
+              <div style="font-size:0.78rem;color:#CBD5E1;">Rep {reps} / {tgt}</div>
+            </div>
+            <div style="background:{badge_bg};padding:3px 10px;border-radius:999px;font-size:0.78rem;font-weight:700;">
+              ✓ {posture} Form
+            </div>
+          </div>
+          <div style="text-align:center;padding:4px 0;">
+            <svg width="190" height="92" viewBox="0 0 220 110" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="110" cy="22" r="11" fill="#94A3B8" stroke="#38BDF8" stroke-width="2"/>
+              <line x1="110" y1="33" x2="110" y2="85" stroke="#38BDF8" stroke-width="3"/>
+              <line x1="78" y1="45" x2="142" y2="45" stroke="#22C55E" stroke-width="3"/>
+              <line x1="78" y1="45" x2="42" y2="34" stroke="#22C55E" stroke-width="3"/>
+              <line x1="42" y1="34" x2="18" y2="26" stroke="#22C55E" stroke-width="3"/>
+              <line x1="142" y1="45" x2="178" y2="34" stroke="#22C55E" stroke-width="3"/>
+              <line x1="178" y1="34" x2="202" y2="26" stroke="#22C55E" stroke-width="3"/>
+              <circle cx="78" cy="45" r="4" fill="#FACC15"/>
+              <circle cx="142" cy="45" r="4" fill="#FACC15"/>
+              <circle cx="42" cy="34" r="4" fill="#38BDF8"/>
+              <circle cx="178" cy="34" r="4" fill="#38BDF8"/>
+              <circle cx="18" cy="26" r="4" fill="#22C55E"/>
+              <circle cx="202" cy="26" r="4" fill="#22C55E"/>
+              <line x1="88" y1="85" x2="132" y2="85" stroke="#64748B" stroke-width="3"/>
+            </svg>
+          </div>
         </div>
-        <div style="background:{badge_bg};padding:3px 10px;border-radius:999px;font-size:0.75rem;font-weight:700;">
-          ✓ {posture} Form
-        </div>
-      </div>
-      <div style="text-align:center;padding:4px 0;">
-        <svg width="190" height="92" viewBox="0 0 220 110" xmlns="http://www.w3.org/2000/svg">
-          <circle cx="110" cy="22" r="11" fill="#94A3B8" stroke="#38BDF8" stroke-width="2"/>
-          <line x1="110" y1="33" x2="110" y2="85" stroke="#38BDF8" stroke-width="3"/>
-          <line x1="78" y1="45" x2="142" y2="45" stroke="#22C55E" stroke-width="3"/>
-          <line x1="78" y1="45" x2="42" y2="34" stroke="#22C55E" stroke-width="3"/>
-          <line x1="42" y1="34" x2="18" y2="26" stroke="#22C55E" stroke-width="3"/>
-          <line x1="142" y1="45" x2="178" y2="34" stroke="#22C55E" stroke-width="3"/>
-          <line x1="178" y1="34" x2="202" y2="26" stroke="#22C55E" stroke-width="3"/>
-          <circle cx="78" cy="45" r="4" fill="#FACC15"/>
-          <circle cx="142" cy="45" r="4" fill="#FACC15"/>
-          <circle cx="42" cy="34" r="4" fill="#38BDF8"/>
-          <circle cx="178" cy="34" r="4" fill="#38BDF8"/>
-          <circle cx="18" cy="26" r="4" fill="#22C55E"/>
-          <circle cx="202" cy="26" r="4" fill="#22C55E"/>
-          <line x1="88" y1="85" x2="132" y2="85" stroke="#64748B" stroke-width="3"/>
-        </svg>
-      </div>
-    </div>
-    """
+        """
+    ).strip()
     st.markdown(html, unsafe_allow_html=True)

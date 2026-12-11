@@ -61,7 +61,7 @@ def render_patient_dashboard(backend: NeuroSyncBackend, patient_id: int) -> None
         )
     with h2:
         st.markdown(
-            f'<div style="text-align:right;padding-top:8px;color:#64748B;font-size:0.86rem;">'
+            f'<div class="ns-meta" style="text-align:right;padding-top:8px;">'
             f'📅 {today_str}<br><b>{p["patient_code"]}</b> · {p["assigned_doctor"]}</div>',
             unsafe_allow_html=True,
         )
@@ -74,7 +74,7 @@ def render_patient_dashboard(backend: NeuroSyncBackend, patient_id: int) -> None
             f'<div class="ns-kpi-card">'
             f'<div class="ns-card-title">Recovery Status</div>'
             f'<div style="margin:6px 0;">{status_badge_html(tier.upper())}</div>'
-            f'<div style="font-size:0.82rem;color:#475569;">Week {p["recovery_week"]} · Compliance {p["compliance_percent"]:.0f}%</div>'
+            f'<div class="ns-body-sm">Week {p["recovery_week"]} · Compliance {p["compliance_percent"]:.0f}%</div>'
             f'</div>',
             unsafe_allow_html=True,
         )
@@ -85,7 +85,7 @@ def render_patient_dashboard(backend: NeuroSyncBackend, patient_id: int) -> None
             f'<div class="ns-kpi-card">'
             f'<div class="ns-card-title">Current Brain State</div>'
             f'<div style="margin:6px 0;">{status_badge_html(dom_state)}</div>'
-            f'<div style="font-size:0.82rem;color:#475569;">Confidence: <b>{conf_pct:.0f}%</b> · Stability {float(eeg.get("eeg_stability_score", 88)):.0f}/100</div>'
+            f'<div class="ns-body-sm">Confidence: <b>{conf_pct:.0f}%</b> · Stability {float(eeg.get("eeg_stability_score", 88)):.0f}/100</div>'
             f'</div>',
             unsafe_allow_html=True,
         )
@@ -98,8 +98,8 @@ def render_patient_dashboard(backend: NeuroSyncBackend, patient_id: int) -> None
             f'<div class="ns-kpi-card" style="display:flex;align-items:center;justify-content:space-between;">'
             f'  <div>'
             f'    <div class="ns-card-title">Brain–Body Sync (BBSI)</div>'
-            f'    <div style="font-size:0.82rem;color:{delta_col};font-weight:700;">{delta_txt} from last session</div>'
-            f'    <div style="font-size:0.76rem;color:#64748B;">{bbsi.get("sync_label", "GOOD SYNCHRONIZATION")}</div>'
+            f'    <div class="ns-body-sm" style="color:{delta_col};font-weight:700;">{delta_txt} from last session</div>'
+            f'    <div class="ns-meta">{bbsi.get("sync_label", "GOOD SYNCHRONIZATION")}</div>'
             f'  </div>'
             f'  {svg_ring_html(bbsi_val, size=74, stroke_color="#2563EB")}'
             f'</div>',
@@ -113,7 +113,7 @@ def render_patient_dashboard(backend: NeuroSyncBackend, patient_id: int) -> None
             f'<div class="ns-kpi-card">'
             f'<div class="ns-card-title">Anomaly Status</div>'
             f'<div style="margin:6px 0;">{status_badge_html(anom_status)}</div>'
-            f'<div style="font-size:0.82rem;color:#475569;">{sub_anom}</div>'
+            f'<div class="ns-body-sm">{sub_anom}</div>'
             f'</div>',
             unsafe_allow_html=True,
         )
@@ -135,7 +135,7 @@ def render_patient_dashboard(backend: NeuroSyncBackend, patient_id: int) -> None
             cog = float(eeg.get("cognitive_load_score", 52.0))
             cog_lvl = "Low" if cog < 35 else ("Moderate" if cog < 65 else "High")
             st.markdown(
-                f'<div style="display:flex;justify-content:space-between;font-size:0.82rem;margin-top:6px;">'
+                f'<div class="ns-body-sm" style="display:flex;justify-content:space-between;margin-top:6px;">'
                 f'<span>Signal Quality: <b>{sq}</b></span>'
                 f'<span>Cognitive Load: <b>{cog_lvl} ({cog:.0f})</b></span></div>',
                 unsafe_allow_html=True,
@@ -167,18 +167,18 @@ def render_patient_dashboard(backend: NeuroSyncBackend, patient_id: int) -> None
                 f'<div style="padding-top:6px;">'
                 f'<div class="ns-bar-row"><span class="ns-bar-label">Brain Activity</span><div class="ns-bar-track"><div class="ns-bar-fill" style="width:{brain_c:.0f}%;background:#2563EB;"></div></div><span class="ns-bar-val">{brain_c:.0f}</span></div>'
                 f'<div class="ns-bar-row"><span class="ns-bar-label">Movement Quality</span><div class="ns-bar-track"><div class="ns-bar-fill" style="width:{body_c:.0f}%;background:#0D9488;"></div></div><span class="ns-bar-val">{body_c:.0f}</span></div>'
-                f'<p style="font-size:0.82rem;color:#475569;margin-top:8px;">{bbsi.get("interpretation", "Brain activity and physical movement are aligned.")}</p>'
+                f'<p class="ns-body-sm" style="margin-top:8px;">{bbsi.get("interpretation", "Brain activity and physical movement are aligned.")}</p>'
                 f'</div>',
                 unsafe_allow_html=True,
             )
         with bc2:
             st.markdown(
                 f'<div style="text-align:center;">{svg_ring_html(bbsi_val, size=104, stroke_color="#10B981")}'
-                f'<div style="font-size:0.75rem;font-weight:700;color:#059669;margin-top:4px;">{bbsi.get("sync_label", "GOOD SYNCHRONIZATION")}</div></div>',
+                f'<div class="ns-meta" style="font-weight:700;color:#059669;margin-top:4px;">{bbsi.get("sync_label", "GOOD SYNCHRONIZATION")}</div></div>',
                 unsafe_allow_html=True,
             )
         with bc3:
-            st.markdown("<div style='font-size:0.85rem;font-weight:700;margin-bottom:6px;'>Key Indicators</div>", unsafe_allow_html=True)
+            st.markdown("<div class='ns-card-title' style='margin-bottom:8px;'>Key Indicators</div>", unsafe_allow_html=True)
             render_key_indicators_bars(eeg)
         st.markdown("</div>", unsafe_allow_html=True)
 
@@ -196,7 +196,7 @@ def render_patient_dashboard(backend: NeuroSyncBackend, patient_id: int) -> None
             st.markdown('<div class="ns-card"><div class="ns-card-header"><span>🗓️ Recent Sessions</span></div>', unsafe_allow_html=True)
             for row in list(reversed(snap["bbsi_history"]))[:4]:
                 st.markdown(
-                    f'<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid #F1F5F9;font-size:0.83rem;">'
+                    f'<div class="ns-body-sm" style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid #F1F5F9;">'
                     f'  <span><b>{row["recorded_at"][:10]}</b></span>'
                     f'  <span>{status_badge_html(row["status_tier"])}</span>'
                     f'  <span><b>BBSI {float(row["bbsi_score"]):.0f}</b></span>'
@@ -220,7 +220,7 @@ def render_patient_dashboard(backend: NeuroSyncBackend, patient_id: int) -> None
             )
         else:
             ai_txt = ai_txt[:260] + ("..." if len(ai_txt) > 260 else "")
-        st.markdown(f'<div style="font-size:0.86rem;color:#334155;line-height:1.45;">{ai_txt}</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="ns-body-sm" style="color:#334155;">{ai_txt}</div>', unsafe_allow_html=True)
         if st.button("View Full AI Summary →", key="btn_home_ai", width='stretch'):
             _nav_to("Reports")
         st.markdown("</div>", unsafe_allow_html=True)
@@ -230,8 +230,8 @@ def render_patient_dashboard(backend: NeuroSyncBackend, patient_id: int) -> None
         for alert in snap["alerts"][:2]:
             st.markdown(
                 f'<div class="ns-alert-box ns-alert-{alert["level_key"]}">'
-                f'  <div style="font-weight:700;font-size:0.85rem;">{alert["title"]}</div>'
-                f'  <div style="font-size:0.8rem;color:#475569;">{alert["message"]}</div>'
+                f'  <div class="ns-alert-title">{alert["title"]}</div>'
+                f'  <div class="ns-alert-msg">{alert["message"]}</div>'
                 f'</div>',
                 unsafe_allow_html=True,
             )
@@ -526,11 +526,11 @@ def render_patient_alerts(backend: NeuroSyncBackend, patient_id: int) -> None:
         icon = {"Important": "🔴", "Attention": "🟡", "Normal": "🟢"}.get(alert["severity"], "🔵")
         st.markdown(
             f'<div class="ns-alert-box ns-alert-{alert["level_key"]}">'
-            f'  <div style="display:flex;justify-content:space-between;">'
-            f'    <b>{icon} {alert["severity"]} — {alert["title"]}</b>'
-            f'    <span style="font-size:0.78rem;color:#64748B;">{alert["category"]} · {alert["time_label"]}</span>'
+            f'  <div style="display:flex;justify-content:space-between;align-items:center;">'
+            f'    <span class="ns-alert-title">{icon} {alert["severity"]} — {alert["title"]}</span>'
+            f'    <span class="ns-meta">{alert["category"]} · {alert["time_label"]}</span>'
             f'  </div>'
-            f'  <div style="margin-top:4px;font-size:0.88rem;color:#334155;">{alert["message"]}</div>'
+            f'  <div class="ns-alert-msg">{alert["message"]}</div>'
             f'</div>',
             unsafe_allow_html=True,
         )
@@ -602,6 +602,14 @@ def render_patient_profile(backend: NeuroSyncBackend, patient_id: int) -> None:
     snap = backend.get_patient_snapshot(patient_id)
     p = snap["patient"]
 
+    st.markdown(
+        f'<div class="ns-card" style="padding:12px 16px;">'
+        f'  <b>Patient ID:</b> <code>{p["patient_code"]}</code> &nbsp;|&nbsp; '
+        f'  <b>Registered Email:</b> {p.get("email") or "Not set"}'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
+
     with st.form("patient_profile_form"):
         c1, c2 = st.columns(2)
         name = c1.text_input("Full Name", p["full_name"])
@@ -628,3 +636,19 @@ def render_patient_profile(backend: NeuroSyncBackend, patient_id: int) -> None:
             )
             st.success("Profile & privacy settings saved.")
             st.rerun()
+
+    st.divider()
+    st.markdown("### 🔐 Change Account Password")
+    with st.form("patient_change_pw_form"):
+        cur_pw = st.text_input("Current Password", type="password")
+        new_pw = st.text_input("New Password (min 6 chars)", type="password")
+        conf_pw = st.text_input("Confirm New Password", type="password")
+        if st.form_submit_button("Update Password"):
+            if new_pw != conf_pw:
+                st.error("New passwords do not match.")
+            else:
+                try:
+                    backend.change_password("patient", patient_id, cur_pw, new_pw)
+                    st.success("Your password has been updated.")
+                except ValueError as exc:
+                    st.error(str(exc))

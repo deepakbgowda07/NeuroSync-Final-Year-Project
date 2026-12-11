@@ -22,6 +22,8 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS unified_patients (
     patient_id INTEGER PRIMARY KEY AUTOINCREMENT,
     patient_code TEXT UNIQUE NOT NULL,
+    email TEXT,
+    password_hash TEXT DEFAULT '',
     full_name TEXT NOT NULL,
     age INTEGER DEFAULT 45,
     gender TEXT DEFAULT 'Male',
@@ -166,7 +168,58 @@ CREATE TABLE IF NOT EXISTS patient_calibrations (
     baseline_summary_json TEXT DEFAULT '{}',
     FOREIGN KEY (patient_id) REFERENCES unified_patients (patient_id)
 );
+
+CREATE TABLE IF NOT EXISTS doctors (
+    doctor_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    doctor_code TEXT UNIQUE NOT NULL,
+    full_name TEXT NOT NULL,
+    email TEXT UNIQUE NOT NULL,
+    specialty TEXT DEFAULT 'Neuro-Rehabilitation',
+    license_number TEXT DEFAULT '',
+    password_hash TEXT NOT NULL,
+    is_active INTEGER DEFAULT 1,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS doctor_invite_codes (
+    invite_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code_hash TEXT UNIQUE NOT NULL,
+    code_hint TEXT DEFAULT '',
+    issued_by TEXT DEFAULT 'Clinic Admin',
+    intended_email TEXT DEFAULT '',
+    max_uses INTEGER DEFAULT 1,
+    uses_count INTEGER DEFAULT 0,
+    is_active INTEGER DEFAULT 1,
+    expires_at TEXT,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+    token_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    role TEXT NOT NULL,
+    user_id INTEGER NOT NULL,
+    token_hash TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    used INTEGER DEFAULT 0,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
 """
+
+
+def _migrate_unified_db(conn: sqlite3.Connection) -> None:
+    """Apply idempotent schema migrations for existing SQLite databases."""
+    cols = {
+        row[1]
+        for row in conn.execute("PRAGMA table_info(unified_patients)").fetchall()
+    }
+    if "email" not in cols:
+        conn.execute("ALTER TABLE unified_patients ADD COLUMN email TEXT")
+    if "password_hash" not in cols:
+        conn.execute("ALTER TABLE unified_patients ADD COLUMN password_hash TEXT DEFAULT ''")
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_unified_patients_email "
+        "ON unified_patients(LOWER(email)) WHERE email IS NOT NULL AND email != ''"
+    )
 
 
 def init_unified_db(db_path: str = DEFAULT_UNIFIED_DB_PATH) -> str:
@@ -175,6 +228,7 @@ def init_unified_db(db_path: str = DEFAULT_UNIFIED_DB_PATH) -> str:
     conn = sqlite3.connect(str(path))
     try:
         conn.executescript(SCHEMA)
+        _migrate_unified_db(conn)
         conn.commit()
     finally:
         conn.close()

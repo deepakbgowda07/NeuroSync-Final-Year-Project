@@ -15,6 +15,7 @@ import streamlit as st
 
 from backend.service import NeuroSyncBackend
 from frontend.charts import (
+    PLOTLY_FONT,
     plot_deviation_timeline,
     plot_eeg_8ch_waveform,
     plot_recovery_progress,
@@ -101,8 +102,8 @@ def render_doctor_overview(backend: NeuroSyncBackend) -> None:
                 if a["severity"] in ("Important", "Attention"):
                     st.markdown(
                         f'<div class="ns-alert-box ns-alert-{a["level_key"]}">'
-                        f'  <div style="font-weight:700;font-size:0.84rem;">{p["full_name"]} ({p["patient_code"]}) — {a["title"]}</div>'
-                        f'  <div style="font-size:0.79rem;color:#475569;">{a["message"]}</div>'
+                        f'  <div class="ns-alert-title">{p["full_name"]} ({p["patient_code"]}) — {a["title"]}</div>'
+                        f'  <div class="ns-alert-msg">{a["message"]}</div>'
                         f'</div>',
                         unsafe_allow_html=True,
                     )
@@ -130,7 +131,7 @@ def render_doctor_patients(backend: NeuroSyncBackend) -> None:
     h1, h2 = st.columns([3, 1])
     with h1:
         st.markdown(
-            '<div class="ns-greeting" style="font-size:1.55rem;">Patients</div>'
+            '<div class="ns-greeting">Patients</div>'
             '<div class="ns-subgreeting">Monitor, analyze and support your patients\' recovery journey.</div>',
             unsafe_allow_html=True,
         )
@@ -263,13 +264,13 @@ def render_doctor_patients(backend: NeuroSyncBackend) -> None:
             border = "border:2px solid #2563EB;background:#EFF6FF;" if is_sel else "border:1px solid #E2E8F0;background:#FFFFFF;"
             cal_pill = "🧠 Baseline Ready" if p.get("is_calibrated") else "⏳ Calibration Pending"
             st.markdown(
-                f'<div style="{border}border-radius:12px;padding:9px 11px;margin-bottom:6px;">'
+                f'<div style="{border}border-radius:12px;padding:10px 12px;margin-bottom:6px;">'
                 f'  <div style="display:flex;justify-content:space-between;align-items:center;">'
-                f'    <span style="font-weight:700;font-size:0.88rem;">{p["patient_code"]} · {p["full_name"]}</span>'
-                f'    <span style="font-size:0.8rem;font-weight:700;color:#1E3A8A;">BBSI {p["latest_bbsi"]:.0f}</span>'
+                f'    <span class="ns-portal-user" style="font-size:0.88rem;">{p["patient_code"]} · {p["full_name"]}</span>'
+                f'    <span class="ns-meta" style="font-weight:700;color:#1E3A8A;">BBSI {p["latest_bbsi"]:.0f}</span>'
                 f'  </div>'
-                f'  <div style="font-size:0.76rem;color:#64748B;">{p["age"]} yrs · {p["condition_title"]}</div>'
-                f'  <div style="display:flex;justify-content:space-between;font-size:0.76rem;margin-top:2px;">'
+                f'  <div class="ns-meta">{p["age"]} yrs · {p["condition_title"]}</div>'
+                f'  <div class="ns-meta" style="display:flex;justify-content:space-between;margin-top:3px;">'
                 f'    <span>{_status_dot(p["status_tier"])} {p["status_tier"]}</span>'
                 f'    <span style="color:#475569;">{cal_pill}</span>'
                 f'  </div>'
@@ -294,11 +295,11 @@ def render_doctor_patients(backend: NeuroSyncBackend) -> None:
             st.markdown(
                 f'<div class="ns-card" style="margin-bottom:8px;">'
                 f'  <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">'
-                f'    <span style="font-size:1.35rem;font-weight:800;color:#0F172A;">{p["full_name"]}</span>'
-                f'    <span style="color:#64748B;font-weight:600;">({p["patient_code"]})</span>'
+                f'    <span class="ns-auth-card-title" style="color:#0F172A;">{p["full_name"]}</span>'
+                f'    <span class="ns-body-sm" style="font-weight:600;color:#64748B;">({p["patient_code"]})</span>'
                 f'    {status_badge_html(p["status_tier"] + " Recovery")}'
                 f'  </div>'
-                f'  <div style="font-size:0.84rem;color:#475569;margin-top:4px;">'
+                f'  <div class="ns-body-sm" style="margin-top:5px;">'
                 f'    {p["age"]} yrs | {p["gender"]} | {p["condition_title"]} · Week {p["recovery_week"]}'
                 f'    <br>Last session: <b>{eeg.get("recorded_at", "Today")[:16]}</b> &nbsp;|&nbsp; Next session: <b>{p["next_session_at"]}</b>'
                 f'  </div>'
@@ -348,7 +349,7 @@ def render_doctor_patients(backend: NeuroSyncBackend) -> None:
                     f'<div class="ns-kpi-card"><div class="ns-card-title">BBSI Score</div>'
                     f'<div style="display:flex;align-items:center;gap:8px;">'
                     f'{svg_ring_html(bbsi_val, size=62, stroke_color="#0EA5E9")}'
-                    f'<div style="font-size:0.78rem;color:{"#16A34A" if delta >= 0 else "#D97706"};font-weight:700;">{"↑" if delta>=0 else "↓"} {abs(delta):.1f}%<br><span style="color:#64748B;font-weight:400;">vs last</span></div>'
+                    f'<div class="ns-meta" style="color:{"#16A34A" if delta >= 0 else "#D97706"};font-weight:700;">{"↑" if delta>=0 else "↓"} {abs(delta):.1f}%<br><span style="color:#64748B;font-weight:500;">vs last</span></div>'
                     f'</div></div>',
                     unsafe_allow_html=True,
                 )
@@ -358,7 +359,7 @@ def render_doctor_patients(backend: NeuroSyncBackend) -> None:
                 st.markdown(
                     f'<div class="ns-kpi-card"><div class="ns-card-title">Brain State</div>'
                     f'{status_badge_html(dom_state)}'
-                    f'<div style="font-size:0.78rem;color:#475569;margin-top:6px;">Confidence: <b>{conf_pct:.0f}%</b></div></div>',
+                    f'<div class="ns-body-sm" style="margin-top:6px;">Confidence: <b>{conf_pct:.0f}%</b></div></div>',
                     unsafe_allow_html=True,
                 )
             with m3:
@@ -366,8 +367,8 @@ def render_doctor_patients(backend: NeuroSyncBackend) -> None:
                 est_d = float(p["recovery_estimate_delta_pct"])
                 st.markdown(
                     f'<div class="ns-kpi-card"><div class="ns-card-title">Recovery Prediction</div>'
-                    f'<div style="font-size:1.25rem;font-weight:800;color:#0F172A;">{est_wks:.1f} weeks</div>'
-                    f'<div style="font-size:0.76rem;color:#16A34A;font-weight:600;">{est_d:+.0f}% estimate trend</div></div>',
+                    f'<div class="ns-kpi-big" style="font-size:1.3rem;">{est_wks:.1f} weeks</div>'
+                    f'<div class="ns-meta" style="color:#16A34A;font-weight:600;margin-top:2px;">{est_d:+.0f}% estimate trend</div></div>',
                     unsafe_allow_html=True,
                 )
             with m4:
@@ -376,7 +377,7 @@ def render_doctor_patients(backend: NeuroSyncBackend) -> None:
                 st.markdown(
                     f'<div class="ns-kpi-card"><div class="ns-card-title">Anomaly Status</div>'
                     f'{status_badge_html(anom_s)}'
-                    f'<div style="font-size:0.78rem;color:#475569;margin-top:6px;">Episodes: <b>{pers_ep}</b></div></div>',
+                    f'<div class="ns-body-sm" style="margin-top:6px;">Episodes: <b>{pers_ep}</b></div></div>',
                     unsafe_allow_html=True,
                 )
             with m5:
@@ -385,7 +386,7 @@ def render_doctor_patients(backend: NeuroSyncBackend) -> None:
                     f'<div class="ns-kpi-card"><div class="ns-card-title">Session Compliance</div>'
                     f'<div style="display:flex;align-items:center;gap:8px;">'
                     f'{svg_ring_html(comp_pct, size=62, stroke_color="#10B981", subtitle="%")}'
-                    f'<div style="font-size:0.76rem;color:#475569;"><b>{p["sessions_completed"]}/{p["sessions_target"]}</b><br>sessions</div>'
+                    f'<div class="ns-meta" style="color:#475569;"><b>{p["sessions_completed"]}/{p["sessions_target"]}</b><br>sessions</div>'
                     f'</div></div>',
                     unsafe_allow_html=True,
                 )
@@ -421,7 +422,7 @@ def render_doctor_patients(backend: NeuroSyncBackend) -> None:
                 st.markdown('<div class="ns-card"><div class="ns-card-header"><span>🗓️ Recent Sessions</span></div>', unsafe_allow_html=True)
                 for b in list(reversed(snap["bbsi_history"]))[:5]:
                     st.markdown(
-                        f'<div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid #F1F5F9;font-size:0.8rem;">'
+                        f'<div class="ns-body-sm" style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid #F1F5F9;">'
                         f'<span>{b["recorded_at"][:10]}</span>'
                         f'<span>{status_badge_html(b["status_tier"])}</span>'
                         f'<span><b>BBSI {float(b["bbsi_score"]):.0f}</b></span></div>',
@@ -440,7 +441,7 @@ def render_doctor_patients(backend: NeuroSyncBackend) -> None:
                     )
                 else:
                     doc_ai = doc_ai[:260] + ("..." if len(doc_ai) > 260 else "")
-                st.markdown(f'<div style="font-size:0.82rem;color:#334155;">{doc_ai}</div>', unsafe_allow_html=True)
+                st.markdown(f'<div class="ns-body-sm" style="color:#334155;">{doc_ai}</div>', unsafe_allow_html=True)
                 if st.button("Generate / Refresh AI Summary", key=f"doc_gen_ai_{current_pid}", width='stretch'):
                     _, _, mode = generate_ai_reports(
                         patient_id=current_pid,
@@ -531,7 +532,8 @@ def render_doctor_patients(backend: NeuroSyncBackend) -> None:
             for a in snap["alerts"]:
                 st.markdown(
                     f'<div class="ns-alert-box ns-alert-{a["level_key"]}">'
-                    f'<b>{a["severity"]} — {a["title"]}</b><br><span style="font-size:0.84rem;">{a["message"]}</span></div>',
+                    f'<div class="ns-alert-title">{a["severity"]} — {a["title"]}</div>'
+                    f'<div class="ns-alert-msg">{a["message"]}</div></div>',
                     unsafe_allow_html=True,
                 )
 
@@ -613,7 +615,7 @@ def render_doctor_bbsi_trends(backend: NeuroSyncBackend) -> None:
                 name=f"{p['patient_code']} ({p['full_name'].split()[0]})",
                 mode="lines+markers",
             ))
-    fig.update_layout(height=360, yaxis=dict(range=[0, 105], title="BBSI Score"), plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF")
+    fig.update_layout(height=360, yaxis=dict(range=[0, 105], title="BBSI Score"), plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF", font=PLOTLY_FONT)
     st.plotly_chart(fig, width='stretch')
 
 
@@ -627,8 +629,87 @@ def render_doctor_reports(backend: NeuroSyncBackend) -> None:
 
 
 def render_doctor_settings(backend: NeuroSyncBackend) -> None:
-    st.markdown("## ⚙️ Platform Settings & Demo Data")
-    st.info("Configure Gemini AI, inspect database path, or reset/re-seed demo patient data.")
+    st.markdown("## ⚙️ Platform Settings & Access Control")
+    st.info("Manage controlled doctor registration invite codes, account security, database path, or demo clinic data.")
+
+    auth_user = st.session_state.get("auth_user") or {}
+
+    st.markdown("### 🛡️ Controlled Doctor Registration — Invite Codes")
+    st.caption(
+        "New doctors can only register with a valid clinic authorization code generated below. "
+        "You may optionally restrict an invite code to a specific clinician email."
+    )
+    with st.form("doctor_invite_create_form"):
+        ic1, ic2, ic3 = st.columns([2, 1, 1])
+        intended_email = ic1.text_input("Intended Clinician Email (Optional)", placeholder="new.doctor@neurosync.local")
+        max_uses = ic2.number_input("Max Uses", min_value=1, max_value=25, value=1)
+        valid_days = ic3.number_input("Valid Days", min_value=1, max_value=90, value=7)
+        gen_btn = st.form_submit_button("Generate Clinic Invite Code", type="primary")
+
+    if gen_btn:
+        try:
+            issued_by = f"{auth_user.get('full_name', 'Doctor')} ({auth_user.get('doctor_code', '')})".strip()
+            created_inv = backend.create_doctor_invite_code(
+                issued_by=issued_by,
+                intended_email=intended_email,
+                max_uses=int(max_uses),
+                valid_days=int(valid_days),
+            )
+            st.success(
+                f"Invite Code Generated: `{created_inv['code']}` "
+                f"(Expires: {created_inv['expires_at']}, Max Uses: {created_inv['max_uses']}). "
+                "Copy and share this code securely—plaintext codes are shown only once."
+            )
+        except ValueError as exc:
+            st.error(str(exc))
+
+    invites = backend.list_doctor_invite_codes()
+    if invites:
+        inv_rows = [
+            {
+                "ID": inv["invite_id"],
+                "Code Hint": inv["code_hint"],
+                "Issued By": inv["issued_by"],
+                "Restricted Email": inv["intended_email"] or "Any",
+                "Uses": f"{inv['uses_count']} / {inv['max_uses']}",
+                "Status": "Active" if inv["is_active"] else "Inactive",
+                "Expires": inv["expires_at"],
+            }
+            for inv in invites
+        ]
+        st.dataframe(pd.DataFrame(inv_rows), width="stretch", hide_index=True)
+
+        active_ids = [inv["invite_id"] for inv in invites if inv["is_active"]]
+        if active_ids:
+            rc1, rc2 = st.columns([2, 1])
+            revoke_id = rc1.selectbox(
+                "Revoke Active Invite Code",
+                active_ids,
+                format_func=lambda i: next(f"#{x['invite_id']} ({x['code_hint']})" for x in invites if x["invite_id"] == i),
+            )
+            if rc2.button("Revoke Selected Code"):
+                backend.revoke_doctor_invite_code(int(revoke_id))
+                st.success(f"Invite code #{revoke_id} revoked.")
+                st.rerun()
+
+    if auth_user.get("doctor_id"):
+        st.divider()
+        st.markdown("### 🔐 Change Doctor Password")
+        with st.form("doctor_change_pw_form"):
+            cur_pw = st.text_input("Current Password", type="password")
+            new_pw = st.text_input("New Password (min 8 chars)", type="password")
+            conf_pw = st.text_input("Confirm New Password", type="password")
+            if st.form_submit_button("Update Password"):
+                if new_pw != conf_pw:
+                    st.error("New passwords do not match.")
+                else:
+                    try:
+                        backend.change_password("doctor", int(auth_user["doctor_id"]), cur_pw, new_pw)
+                        st.success("Doctor password updated successfully.")
+                    except ValueError as exc:
+                        st.error(str(exc))
+
+    st.divider()
     st.write(f"**Unified SQLite Database:** `{backend.db_path}`")
     if st.button("🔄 Reset & Re-Seed Demo Clinic Data"):
         seed_demo_data_if_empty(backend.db_path, force=True)

@@ -14,6 +14,16 @@ import json
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
+from shared.auth_utils import (
+    generate_doctor_invite_code,
+    generate_reset_code,
+    hash_password,
+    hash_secret_code,
+    is_valid_email,
+    mask_email,
+    normalize_email,
+    verify_password,
+)
 from shared.neurosync_bridge import (
     analyze_eeg_for_patient,
     calibrate_patient_eeg_model,
@@ -76,6 +86,7 @@ class NeuroSyncBackend:
                     hay = f"{p['full_name']} {p['patient_code']} {p['condition_title']}".lower()
                     if q not in hay:
                         continue
+                p.pop("password_hash", None)
                 enriched.append(p)
         return enriched
 
@@ -85,6 +96,7 @@ class NeuroSyncBackend:
             if not patient:
                 raise ValueError(f"Patient {patient_id} not found")
             patient_d = dict(patient)
+            patient_d.pop("password_hash", None)
 
             cutoff_sql = ""
             params: List[Any] = [patient_id]
@@ -152,16 +164,20 @@ class NeuroSyncBackend:
         affected_side: str,
         assigned_doctor: str = "Dr. Priya Sharma",
         notes: str = "",
+        email: Optional[str] = None,
+        password: Optional[str] = None,
     ) -> int:
         with get_unified_conn(self.db_path) as conn:
             max_id = conn.execute("SELECT COALESCE(MAX(patient_id), 0) AS m FROM unified_patients").fetchone()["m"]
             code = f"NS{1100 + int(max_id) + 1}"
+            norm_email = normalize_email(email) if email else normalize_email(f"{code.lower()}@neurosync.local")
+            pw_hash = hash_password(password) if password else hash_password("patient123")
             cur = conn.execute(
                 """INSERT INTO unified_patients (
-                    patient_code, full_name, age, gender, condition_title, affected_side,
+                    patient_code, email, password_hash, full_name, age, gender, condition_title, affected_side,
                     assigned_doctor, status_tier, notes
-                ) VALUES (?,?,?,?,?,?,?,?,?)""",
-                (code, full_name, age, gender, condition_title, affected_side, assigned_doctor, "Stable", notes),
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                (code, norm_email, pw_hash, full_name, age, gender, condition_title, affected_side, assigned_doctor, "Stable", notes),
             )
             pid = cur.lastrowid
             for title, cat, prog, done, order_i in [
@@ -177,8 +193,358 @@ class NeuroSyncBackend:
 
     def delete_patient(self, patient_id: int) -> None:
         with get_unified_conn(self.db_path) as conn:
+            conn.execute("DELETE FROM password_reset_tokens WHERE role = 'patient' AND user_id = ?", (patient_id,))
             for tbl in ("patient_calibrations", "appointments", "doctor_notes_messages", "daily_plan_items", "bbsi_records", "rehab_sessions", "eeg_sessions", "unified_patients"):
                 conn.execute(f"DELETE FROM {tbl} WHERE patient_id = ?", (patient_id,))
+
+    # ------------------------------------------------------------------
+    # Authentication, Registration, Controlled Doctor Onboarding & Recovery
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _sanitize_patient_row(row: Any) -> Dict[str, Any]:
+        d = dict(row)
+        d.pop("password_hash", None)
+        d["role"] = "patient"
+        return d
+
+    @staticmethod
+    def _sanitize_doctor_row(row: Any) -> Dict[str, Any]:
+        d = dict(row)
+        d.pop("password_hash", None)
+        d["role"] = "doctor"
+        return d
+
+    def authenticate_patient(self, identifier: str, password: str) -> Optional[Dict[str, Any]]:
+        ident = (identifier or "").strip()
+        if not ident or not password:
+            return None
+        with get_unified_conn(self.db_path) as conn:
+            row = conn.execute(
+                "SELECT * FROM unified_patients WHERE LOWER(patient_code) = LOWER(?) OR LOWER(email) = LOWER(?)",
+                (ident, ident),
+            ).fetchone()
+            if not row or not verify_password(password, row["password_hash"] or ""):
+                return None
+            return self._sanitize_patient_row(row)
+
+    def authenticate_doctor(self, identifier: str, password: str) -> Optional[Dict[str, Any]]:
+        ident = (identifier or "").strip()
+        if not ident or not password:
+            return None
+        with get_unified_conn(self.db_path) as conn:
+            row = conn.execute(
+                "SELECT * FROM doctors WHERE is_active = 1 AND (LOWER(doctor_code) = LOWER(?) OR LOWER(email) = LOWER(?))",
+                (ident, ident),
+            ).fetchone()
+            if not row or not verify_password(password, row["password_hash"] or ""):
+                return None
+            return self._sanitize_doctor_row(row)
+
+    def list_doctors(self) -> List[Dict[str, Any]]:
+        with get_unified_conn(self.db_path) as conn:
+            rows = conn.execute(
+                "SELECT doctor_id, doctor_code, full_name, email, specialty, license_number, is_active, created_at "
+                "FROM doctors WHERE is_active = 1 ORDER BY doctor_id"
+            ).fetchall()
+            return rows_to_dicts(rows)
+
+    def register_patient(
+        self,
+        *,
+        full_name: str,
+        email: str,
+        password: str,
+        age: int = 45,
+        gender: str = "Male",
+        condition_title: str = "Stroke Rehabilitation",
+        affected_side: str = "Left",
+        assigned_doctor: str = "Dr. Priya Sharma",
+        notes: str = "",
+    ) -> Dict[str, Any]:
+        clean_name = (full_name or "").strip()
+        norm_email = normalize_email(email)
+        if len(clean_name) < 2:
+            raise ValueError("Please enter your full name.")
+        if not is_valid_email(norm_email):
+            raise ValueError("Please enter a valid email address.")
+        if len(password or "") < 6:
+            raise ValueError("Password must be at least 6 characters long.")
+
+        with get_unified_conn(self.db_path) as conn:
+            existing = conn.execute(
+                "SELECT patient_id FROM unified_patients WHERE LOWER(email) = LOWER(?)",
+                (norm_email,),
+            ).fetchone()
+            if existing:
+                raise ValueError("An account with this email address already exists.")
+
+            max_id = conn.execute("SELECT COALESCE(MAX(patient_id), 0) AS m FROM unified_patients").fetchone()["m"]
+            code = f"NS{1100 + int(max_id) + 1}"
+            pw_hash = hash_password(password)
+            cur = conn.execute(
+                """INSERT INTO unified_patients (
+                    patient_code, email, password_hash, full_name, age, gender, condition_title,
+                    affected_side, assigned_doctor, status_tier, notes
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    code,
+                    norm_email,
+                    pw_hash,
+                    clean_name,
+                    int(age),
+                    gender,
+                    (condition_title or "Stroke Rehabilitation").strip(),
+                    affected_side,
+                    (assigned_doctor or "Dr. Priya Sharma").strip(),
+                    "Stable",
+                    (notes or "").strip(),
+                ),
+            )
+            pid = cur.lastrowid
+            for title, cat, prog, done, order_i in [
+                ("EEG Monitoring Session", "neuro", "Waiting", 0, 1),
+                ("Shoulder Flexion", "rehab", "0 / 15 reps", 0, 2),
+                ("Elbow Flexion", "rehab", "0 / 15 reps", 0, 3),
+            ]:
+                conn.execute(
+                    "INSERT INTO daily_plan_items (patient_id, title, category, progress_text, is_completed, sort_order) VALUES (?,?,?,?,?,?)",
+                    (pid, title, cat, prog, done, order_i),
+                )
+            row = conn.execute("SELECT * FROM unified_patients WHERE patient_id = ?", (pid,)).fetchone()
+            return self._sanitize_patient_row(row)
+
+    def register_doctor(
+        self,
+        *,
+        full_name: str,
+        email: str,
+        password: str,
+        invite_code: str,
+        specialty: str = "Neuro-Rehabilitation",
+        license_number: str = "",
+    ) -> Dict[str, Any]:
+        """Register a doctor account only when authorized by a valid clinic invite code."""
+        clean_name = (full_name or "").strip()
+        norm_email = normalize_email(email)
+        clean_code = (invite_code or "").strip().upper()
+        if len(clean_name) < 2:
+            raise ValueError("Please enter the doctor's full name.")
+        if not is_valid_email(norm_email):
+            raise ValueError("Please enter a valid registered email address.")
+        if len(password or "") < 8:
+            raise ValueError("Doctor password must be at least 8 characters long.")
+        if not clean_code:
+            raise ValueError("A clinic authorization / invite code is required for doctor registration.")
+
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        code_hash = hash_secret_code(clean_code)
+
+        with get_unified_conn(self.db_path) as conn:
+            inv = conn.execute(
+                "SELECT * FROM doctor_invite_codes WHERE code_hash = ? AND is_active = 1",
+                (code_hash,),
+            ).fetchone()
+            if not inv:
+                raise ValueError("Invalid or inactive clinic authorization code.")
+            if inv["expires_at"] and inv["expires_at"] < now_str:
+                raise ValueError("This clinic authorization code has expired.")
+            if int(inv["uses_count"]) >= int(inv["max_uses"]):
+                raise ValueError("This clinic authorization code has reached its usage limit.")
+            intended = normalize_email(inv["intended_email"] or "")
+            if intended and intended != norm_email:
+                raise ValueError("This authorization code is restricted to a different email address.")
+
+            existing = conn.execute(
+                "SELECT doctor_id FROM doctors WHERE LOWER(email) = LOWER(?)",
+                (norm_email,),
+            ).fetchone()
+            if existing:
+                raise ValueError("A doctor account with this email already exists.")
+
+            max_id = conn.execute("SELECT COALESCE(MAX(doctor_id), 0) AS m FROM doctors").fetchone()["m"]
+            doc_code = f"DR{1000 + int(max_id) + 1}"
+            display_name = clean_name if clean_name.lower().startswith("dr.") else f"Dr. {clean_name}"
+            cur = conn.execute(
+                """INSERT INTO doctors (
+                    doctor_code, full_name, email, specialty, license_number, password_hash, is_active
+                ) VALUES (?,?,?,?,?,?,1)""",
+                (
+                    doc_code,
+                    display_name,
+                    norm_email,
+                    (specialty or "Neuro-Rehabilitation").strip(),
+                    (license_number or "").strip(),
+                    hash_password(password),
+                ),
+            )
+            new_uses = int(inv["uses_count"]) + 1
+            still_active = 1 if new_uses < int(inv["max_uses"]) else 0
+            conn.execute(
+                "UPDATE doctor_invite_codes SET uses_count = ?, is_active = ? WHERE invite_id = ?",
+                (new_uses, still_active, inv["invite_id"]),
+            )
+            row = conn.execute("SELECT * FROM doctors WHERE doctor_id = ?", (cur.lastrowid,)).fetchone()
+            return self._sanitize_doctor_row(row)
+
+    def create_doctor_invite_code(
+        self,
+        *,
+        issued_by: str,
+        intended_email: str = "",
+        max_uses: int = 1,
+        valid_days: int = 7,
+    ) -> Dict[str, Any]:
+        norm_email = normalize_email(intended_email) if intended_email.strip() else ""
+        if norm_email and not is_valid_email(norm_email):
+            raise ValueError("Intended email must be a valid email address or left blank.")
+        plain_code = generate_doctor_invite_code()
+        expires_at = (datetime.now() + timedelta(days=max(1, int(valid_days)))).strftime("%Y-%m-%d %H:%M:%S")
+        with get_unified_conn(self.db_path) as conn:
+            cur = conn.execute(
+                """INSERT INTO doctor_invite_codes (
+                    code_hash, code_hint, issued_by, intended_email, max_uses, uses_count, is_active, expires_at
+                ) VALUES (?,?,?,?,?,0,1,?)""",
+                (
+                    hash_secret_code(plain_code),
+                    f"{plain_code[:7]}...{plain_code[-4:]}",
+                    issued_by,
+                    norm_email,
+                    max(1, int(max_uses)),
+                    expires_at,
+                ),
+            )
+        return {
+            "invite_id": cur.lastrowid,
+            "code": plain_code,
+            "intended_email": norm_email,
+            "max_uses": max(1, int(max_uses)),
+            "expires_at": expires_at,
+        }
+
+    def list_doctor_invite_codes(self) -> List[Dict[str, Any]]:
+        with get_unified_conn(self.db_path) as conn:
+            rows = conn.execute(
+                "SELECT invite_id, code_hint, issued_by, intended_email, max_uses, uses_count, is_active, expires_at, created_at "
+                "FROM doctor_invite_codes ORDER BY invite_id DESC"
+            ).fetchall()
+            return rows_to_dicts(rows)
+
+    def revoke_doctor_invite_code(self, invite_id: int) -> None:
+        with get_unified_conn(self.db_path) as conn:
+            conn.execute("UPDATE doctor_invite_codes SET is_active = 0 WHERE invite_id = ?", (invite_id,))
+
+    def _find_user_for_reset(self, conn: Any, role: str, identifier: str) -> Optional[Dict[str, Any]]:
+        ident = (identifier or "").strip()
+        if not ident:
+            return None
+        if role == "patient":
+            row = conn.execute(
+                "SELECT patient_id AS user_id, patient_code AS user_code, full_name, email "
+                "FROM unified_patients WHERE LOWER(patient_code) = LOWER(?) OR LOWER(email) = LOWER(?)",
+                (ident, ident),
+            ).fetchone()
+            return dict(row) if row else None
+        if role == "doctor":
+            row = conn.execute(
+                "SELECT doctor_id AS user_id, doctor_code AS user_code, full_name, email "
+                "FROM doctors WHERE is_active = 1 AND (LOWER(doctor_code) = LOWER(?) OR LOWER(email) = LOWER(?))",
+                (ident, ident),
+            ).fetchone()
+            return dict(row) if row else None
+        raise ValueError(f"Unsupported role: {role}")
+
+    def request_password_reset(self, role: str, identifier: str) -> Optional[Dict[str, Any]]:
+        """Generate a 15-minute single-use password recovery code for a patient or doctor."""
+        with get_unified_conn(self.db_path) as conn:
+            user = self._find_user_for_reset(conn, role, identifier)
+            if not user:
+                return None
+            conn.execute(
+                "UPDATE password_reset_tokens SET used = 1 WHERE role = ? AND user_id = ? AND used = 0",
+                (role, user["user_id"]),
+            )
+            code = generate_reset_code()
+            expires_at = (datetime.now() + timedelta(minutes=15)).strftime("%Y-%m-%d %H:%M:%S")
+            conn.execute(
+                "INSERT INTO password_reset_tokens (role, user_id, token_hash, expires_at, used) VALUES (?,?,?,?,0)",
+                (role, user["user_id"], hash_secret_code(code), expires_at),
+            )
+            return {
+                "user_id": user["user_id"],
+                "user_code": user["user_code"],
+                "full_name": user["full_name"],
+                "masked_email": mask_email(user["email"] or ""),
+                "reset_code": code,
+                "expires_at": expires_at,
+            }
+
+    def reset_password_with_code(self, role: str, identifier: str, reset_code: str, new_password: str) -> None:
+        min_len = 8 if role == "doctor" else 6
+        if len(new_password or "") < min_len:
+            raise ValueError(f"New password must be at least {min_len} characters long.")
+        clean_code = (reset_code or "").strip()
+        if not clean_code:
+            raise ValueError("Please enter the recovery verification code.")
+
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        with get_unified_conn(self.db_path) as conn:
+            user = self._find_user_for_reset(conn, role, identifier)
+            if not user:
+                raise ValueError("Account not found.")
+            tok = conn.execute(
+                "SELECT * FROM password_reset_tokens "
+                "WHERE role = ? AND user_id = ? AND token_hash = ? AND used = 0 "
+                "ORDER BY token_id DESC LIMIT 1",
+                (role, user["user_id"], hash_secret_code(clean_code)),
+            ).fetchone()
+            if not tok:
+                raise ValueError("Invalid recovery verification code.")
+            if tok["expires_at"] < now_str:
+                raise ValueError("Recovery verification code has expired. Please request a new one.")
+
+            pw_hash = hash_password(new_password)
+            if role == "patient":
+                conn.execute(
+                    "UPDATE unified_patients SET password_hash = ? WHERE patient_id = ?",
+                    (pw_hash, user["user_id"]),
+                )
+            elif role == "doctor":
+                conn.execute(
+                    "UPDATE doctors SET password_hash = ? WHERE doctor_id = ?",
+                    (pw_hash, user["user_id"]),
+                )
+            conn.execute("UPDATE password_reset_tokens SET used = 1 WHERE token_id = ?", (tok["token_id"],))
+
+    def change_password(self, role: str, user_id: int, current_password: str, new_password: str) -> None:
+        min_len = 8 if role == "doctor" else 6
+        if len(new_password or "") < min_len:
+            raise ValueError(f"New password must be at least {min_len} characters long.")
+        with get_unified_conn(self.db_path) as conn:
+            if role == "patient":
+                row = conn.execute(
+                    "SELECT password_hash FROM unified_patients WHERE patient_id = ?",
+                    (user_id,),
+                ).fetchone()
+                if not row or not verify_password(current_password, row["password_hash"] or ""):
+                    raise ValueError("Current password is incorrect.")
+                conn.execute(
+                    "UPDATE unified_patients SET password_hash = ? WHERE patient_id = ?",
+                    (hash_password(new_password), user_id),
+                )
+            elif role == "doctor":
+                row = conn.execute(
+                    "SELECT password_hash FROM doctors WHERE doctor_id = ? AND is_active = 1",
+                    (user_id,),
+                ).fetchone()
+                if not row or not verify_password(current_password, row["password_hash"] or ""):
+                    raise ValueError("Current password is incorrect.")
+                conn.execute(
+                    "UPDATE doctors SET password_hash = ? WHERE doctor_id = ?",
+                    (hash_password(new_password), user_id),
+                )
+            else:
+                raise ValueError(f"Unsupported role: {role}")
 
     def calibrate_patient_eeg(
         self,

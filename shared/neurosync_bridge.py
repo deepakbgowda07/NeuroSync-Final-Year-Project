@@ -24,6 +24,12 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
+from shared.auth_utils import (
+    get_bootstrap_doctor_invite_code,
+    hash_password,
+    hash_secret_code,
+    normalize_email,
+)
 from shared.bbsi import BBSIResult, compute_bbsi
 from shared.unified_db import (
     DEFAULT_UNIFIED_DB_PATH,
@@ -912,15 +918,83 @@ def compute_patient_alerts(patient_id: int, db_path: str = DEFAULT_UNIFIED_DB_PA
 # Demo Seeder (Matches Mockup Patients + Real Bundled EEG Data)
 # ------------------------------------------------------------------
 
+def ensure_auth_seed_data(db_path: str = DEFAULT_UNIFIED_DB_PATH) -> None:
+    """Ensure demo patients have emails/passwords and default doctor + clinic invite code exist."""
+    init_unified_db(db_path)
+    with get_unified_conn(db_path) as conn:
+        patients = conn.execute(
+            "SELECT patient_id, patient_code, full_name, email, password_hash FROM unified_patients"
+        ).fetchall()
+        for p in patients:
+            updates = {}
+            if not (p["email"] or "").strip():
+                slug = ".".join(part.lower() for part in str(p["full_name"]).split() if part.isalpha())
+                if not slug:
+                    slug = str(p["patient_code"]).lower()
+                updates["email"] = normalize_email(f"{slug}@neurosync.local")
+            if not (p["password_hash"] or "").strip():
+                updates["password_hash"] = hash_password("patient123")
+            if updates:
+                set_clause = ", ".join(f"{k} = ?" for k in updates)
+                conn.execute(
+                    f"UPDATE unified_patients SET {set_clause} WHERE patient_id = ?",
+                    list(updates.values()) + [p["patient_id"]],
+                )
+
+        doc_cnt = conn.execute("SELECT COUNT(*) AS cnt FROM doctors").fetchone()["cnt"]
+        if doc_cnt == 0:
+            conn.execute(
+                """INSERT INTO doctors (
+                    doctor_code, full_name, email, specialty, license_number, password_hash, is_active
+                ) VALUES (?,?,?,?,?,?,1)""",
+                (
+                    "DR1001",
+                    "Dr. Priya Sharma",
+                    "priya.sharma@neurosync.local",
+                    "Neuro-Rehabilitation",
+                    "NMC-NR-2021-4418",
+                    hash_password("doctor123"),
+                ),
+            )
+
+        inv_cnt = conn.execute("SELECT COUNT(*) AS cnt FROM doctor_invite_codes").fetchone()["cnt"]
+        if inv_cnt == 0:
+            bootstrap_code = get_bootstrap_doctor_invite_code()
+            conn.execute(
+                """INSERT INTO doctor_invite_codes (
+                    code_hash, code_hint, issued_by, intended_email, max_uses, uses_count, is_active, expires_at
+                ) VALUES (?,?,?,?,?,0,1,?)""",
+                (
+                    hash_secret_code(bootstrap_code),
+                    f"{bootstrap_code[:4]}...{bootstrap_code[-4:]}",
+                    "Clinic Admin (Bootstrap)",
+                    "",
+                    25,
+                    (datetime.now() + timedelta(days=365)).strftime("%Y-%m-%d %H:%M:%S"),
+                ),
+            )
+
+
 def seed_demo_data_if_empty(db_path: str = DEFAULT_UNIFIED_DB_PATH, force: bool = False) -> None:
     """Populate realistic integrated EEG + Rehab + BBSI history if DB is empty."""
     init_unified_db(db_path)
     with get_unified_conn(db_path) as conn:
         count = conn.execute("SELECT COUNT(*) AS cnt FROM unified_patients").fetchone()["cnt"]
         if count > 0 and not force:
+            ensure_auth_seed_data(db_path)
             return
         if force:
-            for tbl in ("patient_calibrations", "appointments", "doctor_notes_messages", "daily_plan_items", "bbsi_records", "rehab_sessions", "eeg_sessions", "unified_patients"):
+            for tbl in (
+                "password_reset_tokens",
+                "patient_calibrations",
+                "appointments",
+                "doctor_notes_messages",
+                "daily_plan_items",
+                "bbsi_records",
+                "rehab_sessions",
+                "eeg_sessions",
+                "unified_patients",
+            ):
                 conn.execute(f"DELETE FROM {tbl}")
 
     # Load real sample EEG waveform if bundled CSV exists
@@ -1128,3 +1202,5 @@ def seed_demo_data_if_empty(db_path: str = DEFAULT_UNIFIED_DB_PATH, force: bool 
                 "INSERT INTO appointments (patient_id, scheduled_for, title, doctor_name, status) VALUES (?,?,?,?,?)",
                 (pid, p["next_at"], "Neuro-Rehab Progress Review", "Dr. Priya Sharma", "Scheduled"),
             )
+
+    ensure_auth_seed_data(db_path)
